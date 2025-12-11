@@ -1,0 +1,12 @@
+{
+  "tags": [
+    { "name": "frontend", "color": "#61DAFB" },
+    { "name": "backend", "color": "#68A063" },
+    { "name": "mobile", "color": "#3DDC84" },
+    { "name": "work", "color": "#007ACC" },
+    { "name": "personal", "color": "#28A745" },
+    { "name": "learning", "color": "#FFC107" },
+    { "name": "archived", "color": "#6C757D" }
+  ],
+  "workspaces": []
+}

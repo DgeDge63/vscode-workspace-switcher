@@ -1,0 +1,54 @@
+{
+  "name": "workspace-quick-shifter",
+  "displayName": "Workspace Quick Shifter",
+  "description": "Gérer et basculer entre des workspaces avec des tags personnalisés",
+  "version": "0.0.1",
+  "icon": "icon.png",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "repository": "https://github.com/DgeDge63/vscode-workspace-quick-shifter",
+  "publisher": "GaetanGuillot",
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "workspace-quick-shifter.switchWorkspace",
+        "title": "Workspace Quick Shifter: Switch Workspace"
+      },
+      {
+        "command": "workspace-quick-shifter.editConfig",
+        "title": "Workspace Quick Shifter: Edit Workspace Configuration"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "workspace-quick-shifter.switchWorkspace",
+        "key": "cmd+shift+alt+p",
+        "mac": "cmd+shift+alt+p",
+        "when": "editorTextFocus || !editorTextFocus"
+      }
+    ]
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "pretest": "npm run compile && npm run lint",
+    "lint": "eslint src --ext ts"
+  },
+  "devDependencies": {
+    "@types/node": "^20.x",
+    "@types/vscode": "^1.85.0",
+    "@typescript-eslint/eslint-plugin": "^6.13.0",
+    "@typescript-eslint/parser": "^6.13.0",
+    "eslint": "^8.54.0",
+    "typescript": "^5.3.0"
+  }
+}
