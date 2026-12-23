@@ -2,7 +2,7 @@
   "name": "workspace-quick-shifter",
   "displayName": "Workspace Quick Shifter",
   "description": "Gérer et basculer entre des workspaces avec des tags personnalisés",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "icon": "icon.png",
   "engines": {
     "vscode": "^1.85.0"

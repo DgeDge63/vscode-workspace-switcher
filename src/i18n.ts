@@ -12,6 +12,9 @@ interface Messages {
   errorUpdatingWorkspace: string;
   errorWritingConfig: string;
   pleaseSelectAtLeastOne: string;
+  presetNamePrompt: string;
+  presetDeleteConfirm: string;
+  delete: string;
 }
 
 const translations: Record<Locale, Messages> = {
@@ -24,7 +27,10 @@ const translations: Record<Locale, Messages> = {
     failedToUpdateWorkspace: 'Failed to update workspace',
     errorUpdatingWorkspace: 'Error updating workspace: {0}',
     errorWritingConfig: 'Error writing configuration: {0}',
-    pleaseSelectAtLeastOne: 'Please select at least one workspace'
+    pleaseSelectAtLeastOne: 'Please select at least one workspace',
+    presetNamePrompt: 'Preset name (an existing name overwrites it)',
+    presetDeleteConfirm: 'Delete preset "{0}"?',
+    delete: 'Delete'
   },
   fr: {
     noWorkspaceConfigured: 'Aucun workspace configuré. Voulez-vous ouvrir le fichier de configuration ?',
@@ -35,7 +41,10 @@ const translations: Record<Locale, Messages> = {
     failedToUpdateWorkspace: 'Échec de la mise à jour du workspace',
     errorUpdatingWorkspace: 'Erreur lors de la mise à jour du workspace : {0}',
     errorWritingConfig: 'Erreur lors de l\'écriture de la configuration : {0}',
-    pleaseSelectAtLeastOne: 'Veuillez sélectionner au moins un workspace'
+    pleaseSelectAtLeastOne: 'Veuillez sélectionner au moins un workspace',
+    presetNamePrompt: 'Nom du preset (un nom existant est écrasé)',
+    presetDeleteConfirm: 'Supprimer le preset "{0}" ?',
+    delete: 'Supprimer'
   }
 };
 

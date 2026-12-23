@@ -16,9 +16,18 @@ export interface WorkspaceEntry {
 }
 
 /**
+ * A named selection of workspaces (paths as written in `workspaces`)
+ */
+export interface Preset {
+  name: string;
+  paths: string[];
+}
+
+/**
  * Structure of the workspace configuration file
  */
 export interface WorkspaceConfig {
   tags: Tag[];
   workspaces: WorkspaceEntry[];
+  presets?: Preset[];
 }

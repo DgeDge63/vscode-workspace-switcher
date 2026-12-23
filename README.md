@@ -61,6 +61,24 @@ Use the command `Workspace Quick Shifter: Switch Workspace` (or Cmd+Shift+P and 
 - Search by name
 - Open in a new window or the current window
 
+Folders already open in the window are preselected.
+
+### 5. Presets
+
+Save a selection under a name to reopen it later (e.g. one preset per ticket):
+
+- **💾 Save as preset**: saves the current selection. Saving under an existing name overwrites it, which is how you edit a preset.
+- **Click a preset**: loads its selection, then **Validate** to apply it. The preset matching the current selection is highlighted (✓).
+- **✕**: deletes the preset.
+
+Presets are stored in `workspaces.json`:
+
+```json
+"presets": [
+  { "name": "TICKET-123", "paths": ["/Users/nom/Projects/mon-projet"] }
+]
+```
+
 ## Commands
 
 - `Workspace Quick Shifter: Switch Workspace`: Opens the workspace selection interface

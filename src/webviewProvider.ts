@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { WorkspaceConfig, WorkspaceEntry, Tag } from './types';
+import { WorkspaceConfig, Preset } from './types';
 import { ConfigManager } from './configManager';
 import { t, getLocale } from './i18n';
 import * as path from 'path';
@@ -59,6 +59,12 @@ export class WorkspaceWebviewProvider {
           case 'selectWorkspaces':
             await this.handleWorkspaceSelection(message.workspaces);
             break;
+          case 'savePreset':
+            await this.savePreset(message.paths, message.name);
+            break;
+          case 'deletePreset':
+            await this.deletePreset(message.name);
+            break;
           case 'editConfig':
             await this.configManager.openConfigFile();
             break;
@@ -70,7 +76,63 @@ export class WorkspaceWebviewProvider {
     );
 
     // Set HTML content
-    this.panel.webview.html = this.getWebviewContent(config, context);
+    this.panel.webview.html = this.getWebviewContent(config, this.getOpenWorkspacePaths(config));
+  }
+
+  /**
+   * Resolves a configured path (absolute or relative to the config root)
+   */
+  private resolvePath(wsPath: string): string {
+    const rootDir = path.dirname(path.dirname(this.configManager.getConfigPath()));
+    return path.isAbsolute(wsPath) ? wsPath : path.resolve(rootDir, wsPath);
+  }
+
+  /**
+   * Configured paths of the folders currently open in the window
+   */
+  private getOpenWorkspacePaths(config: WorkspaceConfig): string[] {
+    const open = new Set((vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath));
+    return config.workspaces
+      .filter(ws => open.has(this.resolvePath(ws.path)))
+      .map(ws => ws.path);
+  }
+
+  /**
+   * Saves the selection as a preset; an existing name is overwritten
+   */
+  private async savePreset(paths: string[], currentName?: string): Promise<void> {
+    const name = (await vscode.window.showInputBox({
+      prompt: t('presetNamePrompt'),
+      value: currentName || ''
+    }))?.trim();
+    if (!name) {
+      return;
+    }
+
+    const config = await this.configManager.readConfig();
+    const presets = (config.presets || []).filter(p => p.name !== name);
+    presets.push({ name, paths });
+    presets.sort((a, b) => a.name.localeCompare(b.name));
+    config.presets = presets;
+    await this.configManager.writeConfig(config);
+    this.panel?.webview.postMessage({ command: 'presets', presets, active: name });
+  }
+
+  /**
+   * Deletes a preset after confirmation
+   */
+  private async deletePreset(name: string): Promise<void> {
+    const ok = await vscode.window.showWarningMessage(
+      t('presetDeleteConfirm', name), { modal: true }, t('delete')
+    );
+    if (!ok) {
+      return;
+    }
+
+    const config = await this.configManager.readConfig();
+    config.presets = (config.presets || []).filter(p => p.name !== name);
+    await this.configManager.writeConfig(config);
+    this.panel?.webview.postMessage({ command: 'presets', presets: config.presets });
   }  /**
    * Handles workspace selection
    */
@@ -93,9 +155,7 @@ export class WorkspaceWebviewProvider {
       const validWorkspaces: Array<{ uri: vscode.Uri; name: string }> = [];
 
       for (const workspace of selectedWorkspaces) {
-        const absolutePath = path.isAbsolute(workspace.path)
-          ? workspace.path
-          : path.resolve(rootDir, workspace.path);
+        const absolutePath = this.resolvePath(workspace.path);
 
         const folderName = workspace.name || path.basename(absolutePath);
 
@@ -207,10 +267,12 @@ export class WorkspaceWebviewProvider {
   /**
    * Generates the HTML content for the WebView
    */
-  private getWebviewContent(config: WorkspaceConfig, context: vscode.ExtensionContext): string {
+  private getWebviewContent(config: WorkspaceConfig, openPaths: string[]): string {
     const locale = getLocale();
     const workspacesJson = JSON.stringify(config.workspaces);
     const tagsJson = JSON.stringify(config.tags);
+    const presetsJson = JSON.stringify(config.presets || []);
+    const openPathsJson = JSON.stringify(openPaths);
 
     // Prepare i18n strings for the webview
     const i18nStrings = {
@@ -220,6 +282,9 @@ export class WorkspaceWebviewProvider {
       selectAll: locale === 'fr' ? 'Tout sélectionner' : 'Select All',
       deselectAll: locale === 'fr' ? 'Tout désélectionner' : 'Deselect All',
       validate: locale === 'fr' ? 'Valider' : 'Validate',
+      presets: 'Presets',
+      savePreset: locale === 'fr' ? 'Enregistrer en preset' : 'Save as preset',
+      noPresets: locale === 'fr' ? 'Aucun preset' : 'No presets',
       noWorkspaceMatches: locale === 'fr' ? 'Aucun workspace ne correspond aux critères' : 'No workspace matches the criteria',
       pleaseSelectAtLeastOne: t('pleaseSelectAtLeastOne')
     };
@@ -418,6 +483,39 @@ export class WorkspaceWebviewProvider {
       color: white;
     }
 
+    .preset {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 6px 4px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      cursor: pointer;
+      background-color: var(--vscode-button-secondaryBackground);
+      color: var(--vscode-button-secondaryForeground);
+      border: 2px solid transparent;
+    }
+
+    .preset.active {
+      background-color: var(--vscode-button-background);
+      color: var(--vscode-button-foreground);
+      border-color: var(--vscode-focusBorder);
+      font-weight: 600;
+    }
+
+    .preset-delete {
+      background: none;
+      border: none;
+      color: inherit;
+      cursor: pointer;
+      opacity: 0.6;
+      font-size: 12px;
+    }
+
+    .preset-delete:hover {
+      opacity: 1;
+    }
+
     .empty-state {
       text-align: center;
       padding: 40px;
@@ -440,6 +538,11 @@ export class WorkspaceWebviewProvider {
   />
 
   <div class="filters">
+    <div class="filter-title">💾 ${i18nStrings.presets}</div>
+    <div class="tag-filters" id="presetList"></div>
+  </div>
+
+  <div class="filters">
     <div class="filter-title">📌 ${i18nStrings.filterByTags}</div>
     <div class="tag-filters" id="tagFilters"></div>
   </div>
@@ -449,7 +552,8 @@ export class WorkspaceWebviewProvider {
       <input type="checkbox" class="toggle-all-checkbox" id="toggleCheckbox" tabindex="-1" onclick="event.stopPropagation(); toggleSelectAll()" aria-label="Toggle select all">
       <span id="toggleSelectText">${i18nStrings.selectAll}</span>
     </button>
-    <button class="btn" onclick="applySelection()" style="margin-left: auto;">✅ ${i18nStrings.validate}</button>
+    <button class="btn btn-secondary" onclick="savePreset()" style="margin-left: auto;">💾 ${i18nStrings.savePreset}</button>
+    <button class="btn" onclick="applySelection()">✅ ${i18nStrings.validate}</button>
   </div>
 
   <div class="workspace-list" id="workspaceList"></div>
@@ -460,10 +564,68 @@ export class WorkspaceWebviewProvider {
     const tags = ${tagsJson};
     const i18n = ${i18nJson};
     const activeTags = new Set();
-    const selectedWorkspaces = new Set();
+    // Preselect the folders already open in the window
+    const selectedWorkspaces = new Set(${openPathsJson});
+    let presets = ${presetsJson};
+    let activePreset = null;
+
+    // Highlighted preset = the one whose paths match the current selection exactly
+    function matchesSelection(p) {
+      return p.paths.length === selectedWorkspaces.size && p.paths.every(x => selectedWorkspaces.has(x));
+    }
+
+    const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+
+    // Render presets (index-based handlers: names are user input)
+    function renderPresets() {
+      const container = document.getElementById('presetList');
+      if (presets.length === 0) {
+        container.innerHTML = \`<span style="opacity: 0.6">\${i18n.noPresets}</span>\`;
+        return;
+      }
+      container.innerHTML = presets.map((p, i) =>
+        \`<span class="preset \${matchesSelection(p) ? 'active' : ''}" onclick="loadPreset(\${i})">
+          \${matchesSelection(p) ? '✓ ' : ''}\${esc(p.name)} <small style="opacity: 0.6">(\${p.paths.length})</small>
+          <button class="preset-delete" onclick="event.stopPropagation(); deletePreset(\${i})" aria-label="delete">✕</button>
+        </span>\`
+      ).join('');
+    }
+
+    // Load a preset into the selection (validate to apply)
+    function loadPreset(i) {
+      activePreset = presets[i].name;
+      selectedWorkspaces.clear();
+      presets[i].paths.forEach(p => selectedWorkspaces.add(p));
+      renderPresets();
+      renderWorkspaces();
+      updateToggleButton();
+    }
+
+    // Name is asked by the extension: webviews block prompt()
+    function savePreset() {
+      if (selectedWorkspaces.size === 0) {
+        return;
+      }
+      vscode.postMessage({ command: 'savePreset', paths: Array.from(selectedWorkspaces), name: activePreset });
+    }
+
+    function deletePreset(i) {
+      vscode.postMessage({ command: 'deletePreset', name: presets[i].name });
+    }
+
+    window.addEventListener('message', e => {
+      if (e.data.command === 'presets') {
+        presets = e.data.presets;
+        activePreset = e.data.active ?? (presets.some(p => p.name === activePreset) ? activePreset : null);
+        renderPresets();
+      }
+    });
 
     // Initialize the interface
     function init() {
+      // On reopen, the open folders may match a preset: remember it to prefill the save name
+      activePreset = presets.find(matchesSelection)?.name ?? null;
+      renderPresets();
       renderTagFilters();
       renderWorkspaces();
       updateToggleButton();
@@ -567,6 +729,7 @@ export class WorkspaceWebviewProvider {
       } else {
         selectedWorkspaces.add(path);
       }
+      renderPresets();
       renderWorkspaces();
       updateToggleButton();
     }
@@ -584,6 +747,7 @@ export class WorkspaceWebviewProvider {
         filtered.forEach(ws => selectedWorkspaces.add(ws.path));
       }
 
+      renderPresets();
       renderWorkspaces();
       updateToggleButton();
     }
