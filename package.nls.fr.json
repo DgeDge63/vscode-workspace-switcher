@@ -1,0 +1,5 @@
+{
+  "description": "Gérer et basculer entre des workspaces avec des tags personnalisés",
+  "command.switchWorkspace": "Workspace Quick Shifter : Changer de workspace",
+  "command.editConfig": "Workspace Quick Shifter : Modifier la configuration"
+}

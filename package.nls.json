@@ -1,0 +1,5 @@
+{
+  "description": "Manage and switch between workspaces with custom tags",
+  "command.switchWorkspace": "Workspace Quick Shifter: Switch Workspace",
+  "command.editConfig": "Workspace Quick Shifter: Edit Workspace Configuration"
+}

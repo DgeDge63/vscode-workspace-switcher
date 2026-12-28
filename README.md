@@ -4,10 +4,10 @@ VS Code extension to manage and switch between different workspaces with a custo
 
 ## Features
 
-- 🏷️ **Custom tags**: Organize your workspaces with colored tags
-- 🔍 **Advanced filtering**: Filter workspaces by name or tags
-- ⚡ **Quick switching**: Switch between workspaces quickly
-- 📝 **Simple configuration**: Easy-to-edit JSON file
+- **Custom tags**: Organize your workspaces with colored tags
+- **Advanced filtering**: Filter workspaces by name or tags
+- **Quick switching**: Switch between workspaces quickly
+- **Simple configuration**: Easy-to-edit JSON file
 
 ## Usage
 
@@ -63,13 +63,32 @@ Use the command `Workspace Quick Shifter: Switch Workspace` (or Cmd+Shift+P and 
 
 Folders already open in the window are preselected.
 
+**Clear workspace** unselects every workspace, including those hidden by the filters. Validating an empty selection removes all the open folders (only the root folder holding the configuration stays).
+
+When folders are removed, their saved tabs are closed so that their repositories also leave the Source Control panel. Tabs with unsaved changes stay open.
+
+#### Keyboard
+
+The search box has the focus when the panel opens (Cmd on macOS, Ctrl elsewhere):
+
+| Key | Action |
+|---|---|
+| `↓` / `↑` | Move from the search box into the list and back |
+| `Space` or `Enter` | Check the focused workspace |
+| `Cmd+A` | Select or unselect all the listed workspaces (with text in the search box, the first press selects the text) |
+| `Cmd+Backspace` | Clear workspace (in the search box, only when it is empty) |
+| `Cmd+Enter` | Validate |
+| `Escape` | Empty the search box, then close the panel |
+
+Typing from the list resumes the search. The `?` button of the panel recalls these shortcuts.
+
 ### 5. Presets
 
 Save a selection under a name to reopen it later (e.g. one preset per ticket):
 
-- **💾 Save as preset**: saves the current selection. Saving under an existing name overwrites it, which is how you edit a preset.
-- **Click a preset**: loads its selection, then **Validate** to apply it. The preset matching the current selection is highlighted (✓).
-- **✕**: deletes the preset.
+- **Save as preset**: saves the current selection. Saving under an existing name overwrites it, which is how you edit a preset.
+- **Click a preset**: loads its selection, then **Validate** to apply it. The preset matching the current selection is highlighted.
+- **×**: deletes the preset.
 
 Presets are stored in `workspaces.json`:
 
@@ -78,6 +97,10 @@ Presets are stored in `workspaces.json`:
   { "name": "TICKET-123", "paths": ["/Users/nom/Projects/mon-projet"] }
 ]
 ```
+
+## Language
+
+The extension is available in English and French, and follows the display language of VS Code.
 
 ## Commands
 

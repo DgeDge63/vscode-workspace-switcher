@@ -40,7 +40,7 @@ export class WorkspaceWebviewProvider {
     // Always create a fresh panel
     this.panel = vscode.window.createWebviewPanel(
       'workspaceSwitcher',
-      'Workspace Switch',
+      t('panelTitle'),
       vscode.ViewColumn.One,
       {
         enableScripts: true,
@@ -133,14 +133,53 @@ export class WorkspaceWebviewProvider {
     config.presets = (config.presets || []).filter(p => p.name !== name);
     await this.configManager.writeConfig(config);
     this.panel?.webview.postMessage({ command: 'presets', presets: config.presets });
-  }  /**
-   * Handles workspace selection
+  }
+
+  /**
+   * Replaces all the folders of the window
+   */
+  private async replaceFolders(folders: Array<{ uri: vscode.Uri; name: string }>): Promise<boolean> {
+    const current = vscode.workspace.workspaceFolders || [];
+    const kept = new Set(folders.map(f => f.uri.fsPath));
+    await this.closeTabsOf(current.map(f => f.uri.fsPath).filter(p => !kept.has(p)));
+    return vscode.workspace.updateWorkspaceFolders(0, current.length, ...folders);
+  }
+
+  /**
+   * Closes the saved tabs of removed folders: the Git extension keeps a
+   * repository open as long as one of its files is visible in an editor
+   */
+  private async closeTabsOf(removedPaths: string[]): Promise<void> {
+    const isRemoved = (uri: vscode.Uri) =>
+      removedPaths.some(p => uri.fsPath.startsWith(p + path.sep));
+
+    const tabs = vscode.window.tabGroups.all
+      .flatMap(group => group.tabs)
+      .filter(tab => !tab.isDirty && this.getTabUris(tab).some(isRemoved));
+    if (tabs.length > 0) {
+      await vscode.window.tabGroups.close(tabs);
+    }
+  }
+
+  private getTabUris(tab: vscode.Tab): vscode.Uri[] {
+    const input = tab.input;
+    if (input instanceof vscode.TabInputTextDiff || input instanceof vscode.TabInputNotebookDiff) {
+      return [input.original, input.modified];
+    }
+    if (
+      input instanceof vscode.TabInputText ||
+      input instanceof vscode.TabInputCustom ||
+      input instanceof vscode.TabInputNotebook
+    ) {
+      return [input.uri];
+    }
+    return [];
+  }
+
+  /**
+   * Handles workspace selection; an empty one only leaves the root folder
    */
   private async handleWorkspaceSelection(selectedPaths: string[]): Promise<void> {
-    if (selectedPaths.length === 0) {
-      return;
-    }
-
     const config = await this.configManager.readConfig();
     const selectedWorkspaces = config.workspaces.filter(ws =>
       selectedPaths.includes(ws.path)
@@ -170,7 +209,7 @@ export class WorkspaceWebviewProvider {
         }
       }
 
-      if (validWorkspaces.length === 0) {
+      if (selectedPaths.length > 0 && validWorkspaces.length === 0) {
         vscode.window.showErrorMessage(t('noValidWorkspaceSelected'));
         return;
       }
@@ -185,19 +224,16 @@ export class WorkspaceWebviewProvider {
       ];
 
       // Update workspace
-      const currentFolderCount = vscode.workspace.workspaceFolders?.length || 0;
-      const success = vscode.workspace.updateWorkspaceFolders(
-        0,
-        currentFolderCount,
-        ...allFolders.map(wf => ({ uri: wf.uri, name: wf.name }))
-      );
+      const success = await this.replaceFolders(allFolders);
 
       if (success) {
         // Create a .vscode/settings.json file in root to hide the folder
         await this.hideRootFolder(rootDir);
 
         vscode.window.showInformationMessage(
-          t('workspaceUpdated', validWorkspaces.length.toString())
+          validWorkspaces.length === 0
+            ? t('workspaceCleared')
+            : t('workspaceUpdated', validWorkspaces.length.toString())
         );
       } else {
         vscode.window.showErrorMessage(t('failedToUpdateWorkspace'));
@@ -276,18 +312,25 @@ export class WorkspaceWebviewProvider {
 
     // Prepare i18n strings for the webview
     const i18nStrings = {
-      editConfig: locale === 'fr' ? 'Éditer la config' : 'Edit Config',
-      searchPlaceholder: locale === 'fr' ? 'Rechercher un workspace...' : 'Search workspace...',
-      filterByTags: locale === 'fr' ? 'Filtrer par tags' : 'Filter by tags',
-      selectAll: locale === 'fr' ? 'Tout sélectionner' : 'Select All',
-      deselectAll: locale === 'fr' ? 'Tout désélectionner' : 'Deselect All',
-      validate: locale === 'fr' ? 'Valider' : 'Validate',
-      presets: 'Presets',
-      savePreset: locale === 'fr' ? 'Enregistrer en preset' : 'Save as preset',
-      noPresets: locale === 'fr' ? 'Aucun preset' : 'No presets',
-      noWorkspaceMatches: locale === 'fr' ? 'Aucun workspace ne correspond aux critères' : 'No workspace matches the criteria',
-      pleaseSelectAtLeastOne: t('pleaseSelectAtLeastOne')
+      editConfig: t('editConfig'),
+      searchPlaceholder: t('searchPlaceholder'),
+      tags: t('tags'),
+      selectAll: t('selectAll'),
+      clear: t('clear'),
+      validate: t('validate'),
+      presets: t('presets'),
+      savePreset: t('savePreset'),
+      noPresets: t('noPresets'),
+      noWorkspaceMatches: t('noWorkspaceMatches'),
+      deletePreset: t('deletePreset'),
+      selected: t('selected')
     };
+    const shortcutsHtml = t('shortcuts')
+      .replace(/\{mod\}/g, process.platform === 'darwin' ? '⌘' : 'Ctrl+')
+      .split('\n')
+      .map(line => line.split('|'))
+      .map(([keys, action]) => `<dt><kbd>${keys}</kbd></dt><dd>${action}</dd>`)
+      .join('');
     const i18nJson = JSON.stringify(i18nStrings);
 
     // Using html`` tagged template for better syntax highlighting
@@ -296,8 +339,7 @@ export class WorkspaceWebviewProvider {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='0.9em' font-size='90'>🗂️</text></svg>" />
-  <title>Workspace Switcher</title>
+  <title>${t('panelTitle')}</title>
   <style>
     * {
       margin: 0;
@@ -307,253 +349,320 @@ export class WorkspaceWebviewProvider {
 
     body {
       font-family: var(--vscode-font-family);
+      font-size: var(--vscode-font-size);
       color: var(--vscode-foreground);
       background-color: var(--vscode-editor-background);
-      padding: 20px;
+      padding: 0 20px 20px;
     }
 
-    .header {
-      margin-bottom: 20px;
+    /* Native controls (checkboxes, scrollbars) follow the theme */
+    body.vscode-dark,
+    body.vscode-high-contrast:not(.vscode-high-contrast-light) {
+      color-scheme: dark;
+    }
+
+    .toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      padding: 12px 0 8px;
+      background-color: var(--vscode-editor-background);
+      border-bottom: 1px solid var(--vscode-panel-border);
+    }
+
+    .row {
       display: flex;
-      justify-content: space-between;
+      flex-wrap: wrap;
       align-items: center;
+      gap: 6px;
+      margin-bottom: 8px;
     }
 
-    h1 {
-      font-size: 24px;
-      font-weight: 600;
+    .row:last-child {
+      margin-bottom: 0;
+    }
+
+    .row-label {
+      min-width: 56px;
+      color: var(--vscode-descriptionForeground);
+    }
+
+    .chips {
+      display: flex;
+      flex: 1;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-left: auto;
+    }
+
+    button {
+      font: inherit;
+      cursor: pointer;
+    }
+
+    :focus-visible {
+      outline: 1px solid var(--vscode-focusBorder);
+      outline-offset: -1px;
     }
 
     .btn {
-      background-color: var(--vscode-button-background);
+      padding: 4px 11px;
+      line-height: 18px;
+      border: 1px solid var(--vscode-button-border, transparent);
+      border-radius: 2px;
       color: var(--vscode-button-foreground);
-      border: none;
-      padding: 8px 16px;
-      border-radius: 4px;
-      cursor: pointer;
-      font-size: 13px;
-      font-family: var(--vscode-font-family);
+      background-color: var(--vscode-button-background);
     }
 
     .btn:hover {
       background-color: var(--vscode-button-hoverBackground);
     }
 
-    .btn:focus {
-      outline: 2px solid var(--vscode-focusBorder);
+    .btn:focus-visible {
       outline-offset: 2px;
     }
 
+    .btn:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+
     .btn-secondary {
-      background-color: var(--vscode-button-secondaryBackground);
       color: var(--vscode-button-secondaryForeground);
+      background-color: var(--vscode-button-secondaryBackground);
     }
 
     .btn-secondary:hover {
       background-color: var(--vscode-button-secondaryHoverBackground);
     }
 
-    .filters {
-      margin-bottom: 20px;
-      padding: 15px;
-      background-color: var(--vscode-editor-inactiveSelectionBackground);
-      border-radius: 6px;
-    }
-
-    .filter-title {
-      font-weight: 600;
-      margin-bottom: 10px;
-      font-size: 14px;
-    }
-
-    .tag-filters {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-
-    .tag-filter {
-      padding: 6px 12px;
-      border-radius: 10px;
-      cursor: pointer;
-      font-size: 13px;
-      border: 2px solid transparent;
-      transition: opacity 0.2s, border-color 0.2s;
-      opacity: 0.6;
-    }
-
-    .tag-filter.active {
-      opacity: 1;
-      border-color: rgba(255, 255, 255, 0.5);
-    }
-
     .search-box {
-      width: 100%;
-      padding: 10px;
-      margin-bottom: 20px;
-      background-color: var(--vscode-input-background);
+      flex: 1;
+      min-width: 0;
+      padding: 3px 6px;
+      line-height: 20px;
+      font: inherit;
       color: var(--vscode-input-foreground);
-      border: 1px solid var(--vscode-input-border);
-      border-radius: 4px;
-      font-size: 14px;
-      font-family: var(--vscode-font-family);
+      background-color: var(--vscode-input-background);
+      border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+      border-radius: 2px;
+    }
+
+    .search-box::placeholder {
+      color: var(--vscode-input-placeholderForeground);
     }
 
     .search-box:focus {
       outline: 1px solid var(--vscode-focusBorder);
+      outline-offset: -1px;
     }
 
-    .actions {
-      margin-bottom: 20px;
-      display: flex;
-      gap: 10px;
+    .chip {
+      display: inline-flex;
       align-items: center;
+      gap: 6px;
+      padding: 0 8px;
+      line-height: 20px;
+      color: inherit;
+      background: none;
+      border: 1px solid var(--vscode-panel-border);
+      border-radius: 2px;
     }
 
-    .toggle-all-checkbox {
-      width: 16px;
-      height: 16px;
-      margin-right: 6px;
-      cursor: pointer;
+    .chip:hover {
+      background-color: var(--vscode-toolbar-hoverBackground);
+    }
+
+    .chip.active {
+      color: var(--vscode-inputOption-activeForeground);
+      background-color: var(--vscode-inputOption-activeBackground);
+      border-color: var(--vscode-inputOption-activeBorder);
+    }
+
+    .preset {
+      display: inline-flex;
+    }
+
+    .preset .chip:first-child {
+      border-radius: 2px 0 0 2px;
+    }
+
+    .preset .chip:last-child {
+      padding: 0 6px;
+      border-left: none;
+      border-radius: 0 2px 2px 0;
+    }
+
+    .dot {
+      flex: none;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+    }
+
+    .muted {
+      color: var(--vscode-descriptionForeground);
+    }
+
+    input[type="checkbox"] {
+      flex: none;
+      width: 14px;
+      height: 14px;
       accent-color: var(--vscode-button-background);
     }
 
+    .select-all {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding-left: 8px;
+      cursor: pointer;
+    }
+
     .workspace-list {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
+      padding-top: 4px;
     }
 
     .workspace-item {
-      padding: 8px 12px;
-      background-color: var(--vscode-list-inactiveSelectionBackground);
-      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 24px;
+      padding: 0 8px;
+      white-space: nowrap;
       cursor: pointer;
-      border: 2px solid transparent;
-      transition: all 0.2s;
     }
 
     .workspace-item:hover {
       background-color: var(--vscode-list-hoverBackground);
     }
 
+    .workspace-item:has(:focus-visible) {
+      outline: 1px solid var(--vscode-list-focusOutline, var(--vscode-focusBorder));
+      outline-offset: -1px;
+    }
+
+    .workspace-item input:focus-visible {
+      outline: none;
+    }
+
     .workspace-item.selected {
-      border-color: var(--vscode-focusBorder);
-      background-color: var(--vscode-list-activeSelectionBackground);
-    }
-
-    .workspace-item.hidden {
-      display: none;
-    }
-
-    .workspace-info {
-      flex: 1;
-      min-width: 0;
-    }
-
-    .workspace-name {
-      font-weight: 600;
-      font-size: 13px;
-      margin-bottom: 6px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      color: var(--vscode-list-inactiveSelectionForeground, inherit);
+      background-color: var(--vscode-list-inactiveSelectionBackground);
     }
 
     .workspace-path {
-      font-size: 10px;
-      opacity: 0.5;
-      margin-bottom: 6px;
-      white-space: nowrap;
+      flex: 1;
+      min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
-    }
-
-    .workspace-tags {
-      display: flex;
-      gap: 6px;
-      flex-wrap: wrap;
+      font-size: 0.9em;
     }
 
     .tag {
-      padding: 3px 8px;
-      border-radius: 10px;
-      font-size: 10px;
-      font-weight: 500;
-      color: white;
-    }
-
-    .preset {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      padding: 4px 6px 4px 12px;
-      border-radius: 10px;
-      font-size: 13px;
-      cursor: pointer;
-      background-color: var(--vscode-button-secondaryBackground);
-      color: var(--vscode-button-secondaryForeground);
-      border: 2px solid transparent;
+      gap: 5px;
+      font-size: 0.9em;
     }
 
-    .preset.active {
-      background-color: var(--vscode-button-background);
-      color: var(--vscode-button-foreground);
-      border-color: var(--vscode-focusBorder);
-      font-weight: 600;
+    .search-row {
+      flex-wrap: nowrap;
+      white-space: nowrap;
     }
 
-    .preset-delete {
-      background: none;
-      border: none;
-      color: inherit;
-      cursor: pointer;
-      opacity: 0.6;
-      font-size: 12px;
+    .help {
+      position: relative;
     }
 
-    .preset-delete:hover {
-      opacity: 1;
+    .help-popup {
+      display: none;
+      position: absolute;
+      top: calc(100% + 4px);
+      right: 0;
+      padding: 8px 12px;
+      white-space: nowrap;
+      color: var(--vscode-editorHoverWidget-foreground);
+      background-color: var(--vscode-editorHoverWidget-background);
+      border: 1px solid var(--vscode-editorHoverWidget-border);
+      border-radius: 3px;
+      box-shadow: 0 2px 8px var(--vscode-widget-shadow);
+    }
+
+    .help:hover .help-popup,
+    .help:focus-within .help-popup {
+      display: block;
+    }
+
+    .help-popup dl {
+      display: grid;
+      grid-template-columns: auto auto;
+      gap: 6px 12px;
+      align-items: center;
+      margin-top: 8px;
+    }
+
+    kbd {
+      padding: 1px 5px;
+      font: inherit;
+      font-size: 0.9em;
+      color: var(--vscode-keybindingLabel-foreground);
+      background-color: var(--vscode-keybindingLabel-background);
+      border: 1px solid var(--vscode-keybindingLabel-border);
+      border-radius: 3px;
     }
 
     .empty-state {
-      text-align: center;
-      padding: 40px;
-      opacity: 0.6;
+      padding: 12px 8px;
     }
   </style>
 </head>
 <body>
-  <div class="header">
-    <h1>Workspace Switch</h1>
-    <button class="btn btn-secondary" onclick="editConfig()">⚙️ ${i18nStrings.editConfig}</button>
-  </div>
-
-  <input
-    type="text"
-    class="search-box"
-    placeholder="🔍 ${i18nStrings.searchPlaceholder}"
-    oninput="filterWorkspaces()"
-    id="searchInput"
-  />
-
-  <div class="filters">
-    <div class="filter-title">💾 ${i18nStrings.presets}</div>
-    <div class="tag-filters" id="presetList"></div>
-  </div>
-
-  <div class="filters">
-    <div class="filter-title">📌 ${i18nStrings.filterByTags}</div>
-    <div class="tag-filters" id="tagFilters"></div>
-  </div>
-
-  <div class="actions">
-    <button class="btn" onclick="toggleSelectAll()" id="toggleSelectBtn">
-      <input type="checkbox" class="toggle-all-checkbox" id="toggleCheckbox" tabindex="-1" onclick="event.stopPropagation(); toggleSelectAll()" aria-label="Toggle select all">
-      <span id="toggleSelectText">${i18nStrings.selectAll}</span>
-    </button>
-    <button class="btn btn-secondary" onclick="savePreset()" style="margin-left: auto;">💾 ${i18nStrings.savePreset}</button>
-    <button class="btn" onclick="applySelection()">✅ ${i18nStrings.validate}</button>
+  <div class="toolbar">
+    <div class="row search-row">
+      <input
+        type="text"
+        class="search-box"
+        placeholder="${i18nStrings.searchPlaceholder}"
+        aria-label="${i18nStrings.searchPlaceholder}"
+        oninput="filterWorkspaces()"
+        id="searchInput"
+      />
+      <button class="btn btn-secondary" onclick="editConfig()">${i18nStrings.editConfig}</button>
+      <div class="help">
+        <button class="btn btn-secondary" aria-label="${t('shortcutsTitle')}" aria-describedby="shortcuts">?</button>
+        <div class="help-popup" id="shortcuts" role="tooltip">
+          <div>${t('shortcutsTitle')}</div>
+          <dl>${shortcutsHtml}</dl>
+        </div>
+      </div>
+    </div>
+    <div class="row">
+      <span class="row-label">${i18nStrings.presets}</span>
+      <div class="chips" id="presetList"></div>
+    </div>
+    <div class="row">
+      <span class="row-label">${i18nStrings.tags}</span>
+      <div class="chips" id="tagFilters"></div>
+    </div>
+    <div class="row">
+      <label class="select-all">
+        <input type="checkbox" id="toggleCheckbox" onchange="toggleSelectAll()">
+        <span>${i18nStrings.selectAll}</span>
+        <span class="muted" id="selectionCount"></span>
+      </label>
+      <div class="actions">
+        <button class="btn btn-secondary" onclick="clearSelection()" id="clearBtn">${i18nStrings.clear}</button>
+        <button class="btn btn-secondary" onclick="savePreset()" id="savePresetBtn">${i18nStrings.savePreset}</button>
+        <button class="btn" onclick="applySelection()" id="validateBtn">${i18nStrings.validate}</button>
+      </div>
+    </div>
   </div>
 
   <div class="workspace-list" id="workspaceList"></div>
@@ -580,13 +689,15 @@ export class WorkspaceWebviewProvider {
     function renderPresets() {
       const container = document.getElementById('presetList');
       if (presets.length === 0) {
-        container.innerHTML = \`<span style="opacity: 0.6">\${i18n.noPresets}</span>\`;
+        container.innerHTML = \`<span class="muted">\${i18n.noPresets}</span>\`;
         return;
       }
       container.innerHTML = presets.map((p, i) =>
-        \`<span class="preset \${matchesSelection(p) ? 'active' : ''}" onclick="loadPreset(\${i})">
-          \${matchesSelection(p) ? '✓ ' : ''}\${esc(p.name)} <small style="opacity: 0.6">(\${p.paths.length})</small>
-          <button class="preset-delete" onclick="event.stopPropagation(); deletePreset(\${i})" aria-label="delete">✕</button>
+        \`<span class="preset">
+          <button class="chip \${matchesSelection(p) ? 'active' : ''}" aria-pressed="\${matchesSelection(p)}" onclick="loadPreset(\${i})">
+            \${esc(p.name)} <span class="muted">\${p.paths.length}</span>
+          </button>
+          <button class="chip" onclick="deletePreset(\${i})" title="\${i18n.deletePreset}" aria-label="\${i18n.deletePreset} \${esc(p.name)}">×</button>
         </span>\`
       ).join('');
     }
@@ -641,14 +752,9 @@ export class WorkspaceWebviewProvider {
     function renderTagFilters() {
       const container = document.getElementById('tagFilters');
       container.innerHTML = tags.map(tag =>
-        \`<div
-          class="tag-filter"
-          style="background-color: \${tag.color}; color: white;"
-          onclick="toggleTag('\${tag.name}')"
-          data-tag="\${tag.name}"
-        >
-          \${tag.name}
-        </div>\`
+        \`<button class="chip" onclick="toggleTag(this.dataset.tag)" data-tag="\${esc(tag.name)}" aria-pressed="false">
+          <span class="dot" style="background-color: \${esc(tag.color)}"></span>\${esc(tag.name)}
+        </button>\`
       ).join('');
     }
 
@@ -656,9 +762,10 @@ export class WorkspaceWebviewProvider {
     function renderWorkspaces() {
       const container = document.getElementById('workspaceList');
       const filtered = getFilteredWorkspaces();
+      const focusedPath = container.contains(document.activeElement) ? document.activeElement.value : null;
 
       if (filtered.length === 0) {
-        container.innerHTML = \`<div class="empty-state">\${i18n.noWorkspaceMatches}</div>\`;
+        container.innerHTML = \`<div class="empty-state muted">\${i18n.noWorkspaceMatches}</div>\`;
         return;
       }
 
@@ -667,24 +774,126 @@ export class WorkspaceWebviewProvider {
         const wsTags = (ws.tags || [])
           .map(tagName => {
             const tag = tags.find(t => t.name === tagName);
-            return tag ? \`<span class="tag" style="background-color: \${tag.color}">\${tag.name}</span>\` : '';
+            return tag ? \`<span class="tag muted"><span class="dot" style="background-color: \${esc(tag.color)}"></span>\${esc(tag.name)}</span>\` : '';
           })
           .join('');
 
+        const selected = selectedWorkspaces.has(ws.path);
         return \`
-          <div
-            class="workspace-item \${selectedWorkspaces.has(ws.path) ? 'selected' : ''}"
-            onclick="toggleWorkspace('\${ws.path}')"
-            data-path="\${ws.path}"
-          >
-            <div class="workspace-info">
-              <div class="workspace-name">📁 \${wsName}</div>
-              <div class="workspace-path">\${ws.path}</div>
-              <div class="workspace-tags">\${wsTags}</div>
-            </div>
-          </div>
+          <label class="workspace-item \${selected ? 'selected' : ''}" title="\${esc(ws.path)}">
+            <input type="checkbox" value="\${esc(ws.path)}" \${selected ? 'checked' : ''} onchange="toggleWorkspace(this)" onfocus="setTabStop(this)">
+            <span>\${esc(wsName)}</span>
+            <span class="workspace-path muted">\${esc(ws.path)}</span>
+            \${wsTags}
+          </label>
         \`;
       }).join('');
+
+      // One tab stop for the whole list, arrows move inside it
+      const rows = getRows();
+      const focused = rows.find(row => row.value === focusedPath);
+      setTabStop(focused || rows[0]);
+      focused?.focus();
+    }
+
+    function getRows() {
+      return Array.from(document.querySelectorAll('.workspace-item input'));
+    }
+
+    // The sticky toolbar must not cover the row that scrolls into view
+    const toolbar = document.querySelector('.toolbar');
+    new ResizeObserver(() => {
+      document.documentElement.style.scrollPaddingTop = toolbar.offsetHeight + 'px';
+    }).observe(toolbar);
+
+    function focusRow(row) {
+      setTabStop(row);
+      row.focus({ preventScroll: true });
+      row.closest('.workspace-item').scrollIntoView({ block: 'nearest' });
+    }
+
+    function setTabStop(row) {
+      getRows().forEach(other => { other.tabIndex = other === row ? 0 : -1; });
+    }
+
+    // Keyboard shortcuts; handled keys are not forwarded to VS Code
+    document.addEventListener('keydown', e => {
+      if (!e.isComposing && handleKey(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    });
+
+    function handleKey(e) {
+      const search = document.getElementById('searchInput');
+      const rows = getRows();
+      const index = rows.indexOf(document.activeElement);
+      const inSearch = document.activeElement === search;
+
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
+        // In a non-empty search box, the text editing shortcuts come first
+        const textSelected = search.selectionEnd - search.selectionStart === search.value.length;
+        switch (e.key) {
+          case 'Enter':
+            applySelection();
+            return true;
+          case 'a':
+            if (inSearch && !textSelected) {
+              return false;
+            }
+            toggleSelectAll();
+            return true;
+          case 'Backspace':
+            if (inSearch && search.value) {
+              return false;
+            }
+            clearSelection();
+            return true;
+        }
+        return false;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) {
+        return false;
+      }
+
+      switch (e.key) {
+        case 'Escape':
+          if (search.value) {
+            search.value = '';
+            filterWorkspaces();
+            search.focus();
+          } else {
+            vscode.postMessage({ command: 'close' });
+          }
+          return true;
+        case 'ArrowDown':
+          if (rows.length > 0) {
+            focusRow(rows[index + 1] || rows[index] || rows[0]);
+          }
+          return true;
+        case 'ArrowUp':
+          if (index === -1) {
+            return false;
+          }
+          if (index === 0) {
+            search.focus();
+          } else {
+            focusRow(rows[index - 1]);
+          }
+          return true;
+        case 'Enter':
+          if (index === -1) {
+            return false;
+          }
+          rows[index].click();
+          return true;
+      }
+
+      // Typing from the list resumes the search
+      if (index !== -1 && e.key.length === 1 && e.key !== ' ') {
+        search.focus();
+      }
+      return false;
     }
 
     // Filter workspaces
@@ -712,9 +921,10 @@ export class WorkspaceWebviewProvider {
         activeTags.add(tagName);
       }
 
-      document.querySelectorAll('.tag-filter').forEach(el => {
+      document.querySelectorAll('[data-tag]').forEach(el => {
         if (el.dataset.tag === tagName) {
           el.classList.toggle('active', activeTags.has(tagName));
+          el.setAttribute('aria-pressed', activeTags.has(tagName));
         }
       });
 
@@ -722,15 +932,15 @@ export class WorkspaceWebviewProvider {
       updateToggleButton();
     }
 
-    // Toggle a workspace
-    function toggleWorkspace(path) {
-      if (selectedWorkspaces.has(path)) {
-        selectedWorkspaces.delete(path);
+    // Toggle a workspace (no list re-render: it would drop the keyboard focus)
+    function toggleWorkspace(checkbox) {
+      if (checkbox.checked) {
+        selectedWorkspaces.add(checkbox.value);
       } else {
-        selectedWorkspaces.add(path);
+        selectedWorkspaces.delete(checkbox.value);
       }
+      checkbox.closest('.workspace-item').classList.toggle('selected', checkbox.checked);
       renderPresets();
-      renderWorkspaces();
       updateToggleButton();
     }
 
@@ -752,36 +962,18 @@ export class WorkspaceWebviewProvider {
       updateToggleButton();
     }
 
-    // Update the toggle button checkbox and text
+    // Sync the select-all checkbox, the counter and the buttons with the selection
     function updateToggleButton() {
       const filtered = getFilteredWorkspaces();
-      const checkbox = document.getElementById('toggleCheckbox');
-      const text = document.getElementById('toggleSelectText');
-
-      if (filtered.length === 0) {
-        checkbox.checked = false;
-        checkbox.indeterminate = false;
-        text.textContent = i18n.selectAll;
-        return;
-      }
-
       const selectedCount = filtered.filter(ws => selectedWorkspaces.has(ws.path)).length;
-      const allSelected = selectedCount === filtered.length;
-      const someSelected = selectedCount > 0 && selectedCount < filtered.length;
+      const checkbox = document.getElementById('toggleCheckbox');
+      checkbox.checked = filtered.length > 0 && selectedCount === filtered.length;
+      checkbox.indeterminate = selectedCount > 0 && selectedCount < filtered.length;
 
-      if (allSelected) {
-        checkbox.checked = true;
-        checkbox.indeterminate = false;
-        text.textContent = i18n.deselectAll;
-      } else if (someSelected) {
-        checkbox.checked = false;
-        checkbox.indeterminate = true;
-        text.textContent = i18n.selectAll;
-      } else {
-        checkbox.checked = false;
-        checkbox.indeterminate = false;
-        text.textContent = i18n.selectAll;
-      }
+      document.getElementById('selectionCount').textContent = i18n.selected.replace('{0}', selectedWorkspaces.size);
+      const empty = selectedWorkspaces.size === 0;
+      document.getElementById('savePresetBtn').disabled = empty;
+      document.getElementById('clearBtn').disabled = empty;
     }
 
     // Filter workspaces by search
@@ -790,17 +982,20 @@ export class WorkspaceWebviewProvider {
       updateToggleButton();
     }
 
-    // Apply selection
+    // Apply selection (an empty one empties the workspace)
     function applySelection() {
-      if (selectedWorkspaces.size === 0) {
-        alert(i18n.pleaseSelectAtLeastOne);
-        return;
-      }
-
       vscode.postMessage({
         command: 'selectWorkspaces',
         workspaces: Array.from(selectedWorkspaces)
       });
+    }
+
+    // Unselect every workspace, including those hidden by the filters
+    function clearSelection() {
+      selectedWorkspaces.clear();
+      renderPresets();
+      renderWorkspaces();
+      updateToggleButton();
     }
 
     // Edit config

@@ -34,7 +34,7 @@ export class ConfigManager {
       const content = await fs.promises.readFile(this.configPath, 'utf-8');
       return JSON.parse(content) as WorkspaceConfig;
     } catch (error) {
-      vscode.window.showErrorMessage(`Erreur lors de la lecture de la configuration: ${error}`);
+      vscode.window.showErrorMessage(t('errorReadingConfig', String(error)));
       return this.createDefaultConfig();
     }
   }
